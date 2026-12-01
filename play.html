@@ -16,7 +16,7 @@
     <meta name="twitter:card" content="summary">
     <meta name="twitter:title" content="正在播放 - StreamVault">
     <meta name="twitter:description" content="StreamVault 在线播放页。">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; media-src https:; frame-src https://yutujx.com; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'self'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; media-src https:; frame-src https://yutujx.com; script-src 'self'; style-src 'self'; connect-src 'self' https:; base-uri 'self'">
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
     <link rel="preconnect" href="https://sbzytpimg7.com:3519">
     <link rel="preconnect" href="https://sbzytpimg5.com:3519">
@@ -27,6 +27,7 @@
     <link rel="dns-prefetch" href="https://sbzytpimg12.com">
     <link rel="dns-prefetch" href="https://lsbzytp.com:3519">
     <link rel="stylesheet" href="assets/style.css">
+    <script src="assets/hls.min.js" defer></script>
     <script src="assets/app.js" defer></script>
 </head>
 <body>
@@ -49,8 +50,10 @@
                 <nav class="nav-grid" id="navGrid" aria-label="分类导航"></nav>
             </div>
 
-            <!-- 播放器：默认只显示海报，点了才加载解析页，播放页本身秒开 -->
+            <!-- 播放器：默认只显示海报，点了才加载；优先直连 m3u8（hls.js / 原生 HLS），
+                 解析站只在直连失败时自动备用 -->
             <div class="player-box" id="playerBox">
+                <video id="playerVideo" controls playsinline preload="metadata" hidden></video>
                 <iframe id="playerFrame" title="视频播放器" allowfullscreen
                     sandbox="allow-scripts allow-same-origin allow-forms allow-presentation"
                     allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
