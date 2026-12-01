@@ -44,7 +44,7 @@ from xml.sax.saxutils import escape as xml_escape
 BASE_URL = "https://apiyutu.com/api.php/providedao/vod/?ac=detail"
 LIST_URL = "https://apiyutu.com/api.php/providedao/vod/?ac=list"
 # 之前是 100，极易触发接口限流 / 封禁；10 已足够快，且更礼貌。
-MAX_WORKERS = 10
+MAX_WORKERS = 100
 PAGE_SIZE = 24
 SEARCH_SHARDS = 10
 DETAIL_SHARD_SIZE = 500   # 一个详情分片放多少部影片
