@@ -4,16 +4,17 @@
  * 相对 v1 的关键变化：
  * - 不再下载 39MB 的全量搜索索引：搜索分片 data/search/s0..s9.json
  *   （每片约 1.7MB）并行拉取，匹配满 24 条先渲染，边扫边更新计数；
- *   首页空闲时预取全部分片，搜过一次后走缓存，第二次搜索基本零等待。
+ *   不做全量后台预取——10 个分片约 10MB，首屏后台下载会挤占带宽、
+ *   拖慢缩略图和分类切换；搜索时分片并行拉取，搜过一次后走缓存。
  * - 不再下载 5.8MB 的全量查找映射：播放页只取一个约 11KB 的 lookup 分桶。
  * - 搜索防抖 300ms、最少 2 字，过期查询用 token + AbortController 丢弃。
  * - 列表分片是瘦身数组 [id, title, pic, category, year]，带 LRU 缓存（上限 24）。
  * - 全部插值都经过 escapeHtml，不再使用内联事件处理（CSP 会禁掉）。
- * - 播放器默认不加载解析页，点海报才加载 iframe；查不到直接报错，不再全站扫描。
- * - 播放优先直连 m3u8（本地 hls.js / 原生 HLS），片源支持 CORS，
- *   不再经过不稳定的解析站，也没有前贴博彩广告和水印；直连失败自动切解析站。
- *   播放页详情回来后预加载第一集（只缓冲约 15 秒，省流量 / 2G 下跳过），
- *   点海报时基本秒开；片源域名提前建连；20 秒没播出来给超时提示 + 重试。
+ * - 播放默认走解析站（yutujx.com/?url=）：点海报才加载 iframe；
+ *   直连 m3u8 在实测中播不出（见 play.html 的 CSP 说明），只作为手动备用，
+ *   hls.js 也只在点「试试直连播放」时才按需下载，不再常驻播放页；
+ *   查不到直接报错，不再全站扫描。
+ *   解析站和片源域名提前建连；15 秒没播出来给超时提示 + 重试 / 换路按钮。
  *
  * 第二轮新增：
  * - 动态 SEO：按当前视图更新标题、描述、canonical、Open Graph / Twitter 卡片，
@@ -63,15 +64,6 @@ function safePic(url) {
 
 function $(id) { return document.getElementById(id); }
 function setText(el, text) { if (el) el.textContent = text == null ? '' : text; }
-
-/* 省流量 / 2G 下不做费流量的预取（预加载视频、预取搜索分片都用它判断） */
-function allowHeavyPrefetch() {
-    try {
-        var conn = navigator.connection;
-        if (conn && (conn.saveData || /^(slow-2g|2g)$/.test(conn.effectiveType || ''))) return false;
-    } catch (e) { /* 取不到网络信息时照常预取 */ }
-    return true;
-}
 
 /* 给某个地址的域名提前建连（DNS+TCP+TLS 一次做完），真实请求时省一次往返。
    已建连过的域名不再重复加。 */
@@ -757,25 +749,6 @@ function initIndex() {
         clearTimeout(searchTimer);
         loadFromURL();
     });
-
-    /* 空闲时预取全部搜索分片：用户真正搜索时直接命中缓存，不用再等下载。
-       省流量模式或 2G 网络下跳过；分片走 Service Worker 缓存，预取一次长期有效。
-       逐片错峰 600ms，避免一次性占满带宽拖慢正在看的缩略图。 */
-    var prefetchSearchShards = function () {
-        if (!allowHeavyPrefetch()) return;
-        for (var i = 0; i < SEARCH_SHARDS; i++) {
-            (function (shardIndex) {
-                setTimeout(function () {
-                    fetchJSON('data/search/s' + shardIndex + '.json').catch(function () {});
-                }, 2000 + shardIndex * 600);
-            })(i);
-        }
-    };
-    if (typeof window.requestIdleCallback === 'function') {
-        window.requestIdleCallback(function () { prefetchSearchShards(); }, { timeout: 5000 });
-    } else {
-        setTimeout(prefetchSearchShards, 2500);
-    }
 }
 
 /* ---------------------------------------------------------------- 播放页 */
@@ -808,15 +781,12 @@ function initPlayer() {
     var epGrid = $('episodesGrid');
     var currentUrl = '';
     var hlsInstance = null;
-    var parserTried = false; /* 直连失败后才走解析站，避免来回切换 */
-    var nativeErrorHandler = null;
-    var setupUrl = '';        /* 当前直连实例已加载的地址（预加载时先有 setupUrl，点播时复用） */
-    var hlsReady = false;     /* hls.js 清单已解析，可以立即播放 */
-    var playRequested = false;/* 用户已点播放（海报 / 选集 / autoplay） */
-    var directFailed = false; /* 直连已失败（预加载阶段就失败时记下来，点播放直接走解析站） */
+    var hlsLoadPromise = null;
+    var setupUrl = '';        /* 直连实例已加载的地址（仅手动直连时用） */
     var playStarted = false;  /* 已真正开始播放（video playing 事件或 iframe load） */
     var playWatchdog = null;  /* 播放超时定时器 */
-    var playNoteEl = null;    /* 超时提示条 */
+    var playNoteEl = null;    /* 超时 / 失败提示条 */
+    var parserSrc = '';       /* iframe 当前加载的解析地址（去重用） */
 
     /* 播放真正开始时清掉超时提示 */
     if (videoEl) {
@@ -838,142 +808,167 @@ function initPlayer() {
         playNoteEl = null;
     }
 
-    /* 点播放后 20 秒还没真正开始播，大概率是网络或片源问题：
-       显示一句提示 + 重试按钮，而不是让用户对着黑屏干等。 */
-    function armPlayWatchdog(url, buttonEl) {
+    /* 在播放器下方显示一句提示 + 几个操作按钮（重试解析 / 直连 / 返回解析）。
+       点按钮先清掉提示条，再执行对应操作。 */
+    function showPlayerNote(text, actions) {
+        clearPlayWatchdog();
+        var box = $('playerBox');
+        if (!box) return;
+        playNoteEl = document.createElement('div');
+        playNoteEl.className = 'player-empty';
+        playNoteEl.style.flexDirection = 'column';
+        playNoteEl.style.gap = '10px';
+        playNoteEl.textContent = text;
+        actions.forEach(function (a) {
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'retry-btn';
+            btn.textContent = a.label;
+            btn.addEventListener('click', function () {
+                clearPlayWatchdog();
+                a.fn();
+            });
+            playNoteEl.appendChild(btn);
+        });
+        box.appendChild(playNoteEl);
+    }
+
+    /* 点播放后 15 秒还没动静（解析页没加载出来 / 直连没开始播），
+       大概率是网络或片源问题：给一句提示 + 重试 / 换路按钮，
+       而不是让用户对着黑屏干等。解析页加载出来（iframe load）即清掉。 */
+    function armPlayWatchdog(url, buttonEl, mode) {
         clearPlayWatchdog();
         playStarted = false;
         playWatchdog = setTimeout(function () {
             if (playStarted) return;
-            var box = $('playerBox');
-            if (!box) return;
-            playNoteEl = document.createElement('div');
-            playNoteEl.className = 'player-empty';
-            playNoteEl.style.flexDirection = 'column';
-            playNoteEl.style.gap = '10px';
-            playNoteEl.textContent = '视频加载超时，可能是网络较慢或片源不稳定。';
-            var btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'retry-btn';
-            btn.textContent = '点击重试';
-            btn.addEventListener('click', function () {
-                clearPlayWatchdog();
-                playEpisode(url, buttonEl);
-            });
-            playNoteEl.appendChild(btn);
-            box.appendChild(playNoteEl);
-        }, 20000);
+            if (mode === 'direct') {
+                showPlayerNote('直连加载超时，可能是网络较慢或片源不支持直连。', [
+                    { label: '返回解析播放', fn: function () { playViaParser(url, true); armPlayWatchdog(url, buttonEl, 'parser'); } },
+                    { label: '重试直连', fn: function () { playDirect(url, buttonEl); } },
+                ]);
+            } else {
+                showPlayerNote('解析站加载超时，可能是网络较慢或解析站不稳定。', [
+                    { label: '重新加载解析', fn: function () { playViaParser(url, true); armPlayWatchdog(url, buttonEl, 'parser'); } },
+                    { label: '试试直连播放', fn: function () { playDirect(url, buttonEl); } },
+                ]);
+            }
+        }, 15000);
     }
 
-    /* 解析站备用：直连不可用或失败时才用（解析站不稳定，还会插博彩广告） */
-    function playViaParser(url) {
-        if (parserTried) return;
-        parserTried = true;
+    /* 解析站播放（主通道）：点海报 / 选集 / autoplay 都走这里。
+       直连在实测中播不出，解析站虽然开头有广告、偶尔连不上，
+       但能播出来的概率最高，所以改回解析优先。
+       force 为 true 时在地址后加时间戳，强制 iframe 重新加载。 */
+    function playViaParser(url, force) {
+        if (!url) return;
+        var src = PLAYER_PREFIX + url;
+        if (!force && parserSrc === src && !frameEl.hidden) return;
         if (hlsInstance) { try { hlsInstance.destroy(); } catch (e) {} hlsInstance = null; }
         setupUrl = '';
+        parserSrc = force ? src + '&t=' + Date.now() : src;
         if (videoEl) videoEl.hidden = true;
         posterEl.hidden = true;
         frameEl.hidden = false;
-        frameEl.src = PLAYER_PREFIX + url;
+        frameEl.src = parserSrc;
     }
 
-    /* 直连 m3u8：片源支持 CORS（Access-Control-Allow-Origin: *），
-       hls.js（Chrome / 安卓）或原生 HLS（Safari / iOS）直接播，
-       不再经过不稳定的解析站，也没有前贴博彩广告和水印。
-       autoplay 为 true 时清单解析后立即播放；为 false 时只加载不播放
-       （播放页预加载用：点海报时前几段已经缓冲好，基本秒开）。
-       返回 true 表示已开始直连，false 表示本环境不支持直连。 */
-    function setupDirect(url, autoplay) {
-        if (!videoEl) return false;
-        playRequested = autoplay;
+    /* 直连只在用户手动点「试试直连播放」时才用，hls.js 也只在那时才下载
+       （413KB，播放页平时不再加载，首屏少一次大文件请求）。
+       已有 Hls 全局（或测试桩）时直接用，否则动态注入同源脚本。 */
+    function ensureHls() {
         if (typeof Hls !== 'undefined' && Hls.isSupported && Hls.isSupported()) {
+            return Promise.resolve(Hls);
+        }
+        if (hlsLoadPromise) return hlsLoadPromise;
+        hlsLoadPromise = new Promise(function (resolve, reject) {
+            var head = headEl();
+            if (!head || !head.appendChild) { reject(new Error('no head')); return; }
+            var s = document.createElement('script');
+            s.src = 'assets/hls.min.js';
+            s.addEventListener('load', function () {
+                if (typeof Hls !== 'undefined' && Hls.isSupported && Hls.isSupported()) resolve(Hls);
+                else reject(new Error('hls unsupported'));
+            });
+            s.addEventListener('error', function () { reject(new Error('hls load failed')); });
+            head.appendChild(s);
+        });
+        return hlsLoadPromise;
+    }
+
+    /* 直连 m3u8（手动备用通道）：hls.js（Chrome / 安卓）或原生 HLS（Safari / iOS）。
+       注意 play.html 的 CSP 必须放行 media-src blob:，否则 hls.js 的
+       MediaSource（blob: 地址）会被拦截、画面一直黑屏——之前直连播不出，
+       很可能就是卡在这里。直连失败不自动回解析（避免来回横跳），
+       而是给提示条让用户自己点「返回解析播放」。
+       返回 true 表示已开始直连，false 表示本环境不支持直连。 */
+    function setupDirect(url, HlsLib) {
+        if (!videoEl) return false;
+        if (HlsLib) {
             if (hlsInstance) { try { hlsInstance.destroy(); } catch (e) {} }
-            /* 只缓冲约 15 秒：点播秒开，又不会把整部片都提前下下来 */
-            hlsInstance = new Hls({ maxBufferLength: 15 });
-            hlsReady = false;
-            directFailed = false;
+            /* 只缓冲约 30 秒，够顶住一阵网络抖动，又不会一次下太多 */
+            hlsInstance = new HlsLib({ maxBufferLength: 30 });
             setupUrl = url;
             hlsInstance.loadSource(url);
             hlsInstance.attachMedia(videoEl);
-            hlsInstance.on(Hls.Events.MANIFEST_PARSED, function () {
-                hlsReady = true;
-                if (playRequested) {
-                    var p = videoEl.play && videoEl.play();
-                    if (p && p.catch) p.catch(function () {});
-                }
+            hlsInstance.on(HlsLib.Events.MANIFEST_PARSED, function () {
+                var p = videoEl.play && videoEl.play();
+                if (p && p.catch) p.catch(function () {});
             });
-            hlsInstance.on(Hls.Events.ERROR, function (event, data) {
+            hlsInstance.on(HlsLib.Events.ERROR, function (event, data) {
                 if (data && data.fatal) {
-                    directFailed = true;
-                    /* 预加载阶段失败时先记下来，不马上切解析站
-                       （别在用户还没点播放时就把带广告的解析页在后台加载出来） */
-                    if (playRequested) playViaParser(url);
+                    showPlayerNote('直连播放失败，片源或网络不支持直连。', [
+                        { label: '返回解析播放', fn: function () { playViaParser(url, true); } },
+                        { label: '重试直连', fn: function () { playDirect(url, null); } },
+                    ]);
                 }
             });
             return true;
         }
         if (videoEl.canPlayType && videoEl.canPlayType('application/vnd.apple.mpegurl')) {
-            if (nativeErrorHandler) videoEl.removeEventListener('error', nativeErrorHandler);
-            nativeErrorHandler = function () {
-                directFailed = true;
-                if (playRequested) playViaParser(url);
-            };
-            videoEl.addEventListener('error', nativeErrorHandler, { once: true });
-            directFailed = false;
             setupUrl = url;
-            videoEl.preload = 'auto'; /* 预加载时也缓冲，而不只是读元数据 */
             videoEl.src = url;
-            if (autoplay) {
-                var p2 = videoEl.play && videoEl.play();
-                if (p2 && p2.catch) p2.catch(function () {});
-            }
+            var p2 = videoEl.play && videoEl.play();
+            if (p2 && p2.catch) p2.catch(function () {});
             return true;
         }
         return false;
     }
 
-    /* 播放页预加载：详情回来后就开始悄悄缓冲第一集（不播放），
-       用户点海报时前 15 秒基本已经下好，点开即播。
-       省流量 / 2G 下跳过；只缓冲约 15 秒，不会把整部片都下下来。 */
-    function preparePlayback(url) {
-        if (!url || setupUrl === url || parserTried) return;
-        preconnectOrigin(url);
-        setupDirect(url, false);
+    /* 手动直连入口（播放器下方「试试直连播放」按钮 / 超时提示里的按钮）。
+       先藏起解析 iframe，再按需加载 hls.js；本机不支持直连时给提示。 */
+    function playDirect(url, buttonEl) {
+        if (!url) return;
+        clearPlayWatchdog();
+        parserSrc = '';
+        posterEl.hidden = true;
+        frameEl.hidden = true;
+        if (videoEl) videoEl.hidden = false;
+        ensureHls().then(function (HlsLib) {
+            armPlayWatchdog(url, buttonEl, 'direct');
+            setupDirect(url, HlsLib);
+        }).catch(function () {
+            hlsLoadPromise = null; /* 下次点还能再试一次下载 */
+            armPlayWatchdog(url, buttonEl, 'direct');
+            if (!setupDirect(url, null)) {
+                showPlayerNote('此浏览器不支持直连播放，请用解析站播放。', [
+                    { label: '返回解析播放', fn: function () { playViaParser(url, true); armPlayWatchdog(url, buttonEl, 'parser'); } },
+                ]);
+            }
+        });
     }
 
     function playEpisode(url, buttonEl) {
         if (!url) return;
-        var switched = (currentUrl !== url);
         currentUrl = url;
-        parserTried = false;
-        if (switched) directFailed = false; /* 换集后直连失败标记清零 */
         epGrid.querySelectorAll('.ep-btn').forEach(function (b) { b.classList.remove('active'); });
         if (buttonEl) buttonEl.classList.add('active');
-        /* 点了才播：播放页本身秒开；优先直连 m3u8，失败自动切解析站 */
+        /* 点了才播：默认走解析站（yutujx.com），直连只在用户手动点
+           「试试直连播放」时用。解析站和片源先建连，点播放时省一次往返。 */
         posterEl.hidden = true;
-        if (videoEl) videoEl.hidden = false;
-        frameEl.hidden = true;
         preconnectOrigin(url);
-        armPlayWatchdog(url, buttonEl);
-        /* 预加载阶段直连已失败：直接走解析站，不再浪费时间重试直连 */
-        if (directFailed) { playViaParser(url); return; }
-        /* 预加载已把当前这一集缓冲好，直接播，不用重新建连 */
-        if (setupUrl === url && hlsInstance) {
-            playRequested = true;
-            if (hlsReady) {
-                var p = videoEl.play && videoEl.play();
-                if (p && p.catch) p.catch(function () {});
-            }
-            return;
-        }
-        if (setupUrl === url && videoEl && videoEl.src) {
-            /* 原生 HLS 预加载完成：直接播 */
-            playRequested = true;
-            var p3 = videoEl.play && videoEl.play();
-            if (p3 && p3.catch) p3.catch(function () {});
-            return;
-        }
-        if (!setupDirect(url, true)) playViaParser(url);
+        preconnectOrigin(PLAYER_PREFIX);
+        armPlayWatchdog(url, buttonEl, 'parser');
+        playViaParser(url, false);
     }
 
     epGrid.addEventListener('click', function (e) {
@@ -982,6 +977,20 @@ function initPlayer() {
     });
     posterEl.addEventListener('click', function () {
         if (currentUrl) playEpisode(currentUrl, epGrid.querySelector('.ep-btn.active'));
+    });
+    /* 播放器下方常驻的两个自救按钮：解析卡住了点重新加载，
+       想试无广告直连点「试试直连播放」。 */
+    var retryParserBtn = $('retryParserBtn');
+    if (retryParserBtn) retryParserBtn.addEventListener('click', function () {
+        if (currentUrl) {
+            clearPlayWatchdog();
+            playViaParser(currentUrl, true);
+            armPlayWatchdog(currentUrl, epGrid.querySelector('.ep-btn.active'), 'parser');
+        }
+    });
+    var directPlayBtn = $('directPlayBtn');
+    if (directPlayBtn) directPlayBtn.addEventListener('click', function () {
+        if (currentUrl) playDirect(currentUrl, epGrid.querySelector('.ep-btn.active'));
     });
 
     /* 详情分片和 lookup 分桶并行取；分片文件名由分桶给出，再取列表行。
@@ -1040,15 +1049,13 @@ function initPlayer() {
             }
             setText(posterTitle, title);
             posterEl.hidden = false;
-            /* 片源域名先建连（DNS+TLS 一次做完），播放请求时省一次往返 */
+            /* 解析站和片源域名先建连（DNS+TLS 一次做完），点播放时省一次往返。
+               不再预加载 m3u8：直连在实测中播不出，预加载只会白白耗流量；
+               ?autoplay=1 才自动加载解析器，否则等用户点海报。 */
             preconnectOrigin(currentUrl);
-            /* ?autoplay=1 才自动加载解析器，否则等用户点海报 */
+            preconnectOrigin(PLAYER_PREFIX);
             if (params.get('autoplay') === '1') {
                 playEpisode(currentUrl, epGrid.querySelector('.ep-btn'));
-            } else if (allowHeavyPrefetch()) {
-                /* 预加载：详情回来 1.2 秒后开始悄悄缓冲第一集（不播放），
-                   点海报时基本秒开；省流量 / 2G 下跳过 */
-                setTimeout(function () { preparePlayback(currentUrl); }, 1200);
             }
         } else {
             posterEl.hidden = true;
