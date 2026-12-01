@@ -5,35 +5,60 @@ on:
     # 每天北京时间中午 12:00 自动运行 (UTC 04:00)
     - cron: '0 4 * * *'
   workflow_dispatch:
+    inputs:
+      fresh:
+        description: '从头全量重建：先删除 data/ 再全量采集（约 6793 页，耗时约 15–30 分钟）'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
+# 同一时间只跑一次更新，避免两次运行互相覆盖提交
+concurrency:
+  group: video-data-update
+  cancel-in-progress: false
+
 jobs:
   update:
     runs-on: ubuntu-latest
+    # 全量重建约 6793 页、并发 10，估计 15–30 分钟；日常增量更新只需几分钟
+    timeout-minutes: 120
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.12'
 
       - name: Run collector script
-        run: python update_data.py
+        run: |
+          if [ "${{ inputs.fresh }}" = "true" ]; then
+            # 全量重建：--full 在 data/ 存在时仍会合并旧数据，
+            # 所以必须先删掉 data/ 再跑脚本，否则不是真正的从头采集。
+            echo "Fresh rebuild: deleting local data and doing a full crawl..."
+            rm -rf data
+            python update_data.py --full
+          else
+            python update_data.py
+          fi
 
       - name: Commit and push changes
         run: |
           git config --global user.name 'github-actions[bot]'
           git config --global user.email 'github-actions[bot]@users.noreply.github.com'
-          
-          # 核心修复：精准添加 data/ 目录，彻底杜绝 sitemap.xml 路径不匹配导致的 128 报错
-          git add data/
-          
-          # 兼容保护：如果未来生成了 sitemap.xml 则自动提交，没有则跳过不报错
-          [ -f sitemap.xml ] && git add sitemap.xml || true
-          
-          # 检查是否有改动，有则自动提交并推送
-          git diff --quiet && git diff --cached --quiet || (git commit -m "Automated update (Data & Index): $(date -u +'%Y-%m-%d %H:%M:%S')" && git push)
+
+          # update_data.py 只重写内容变化的文件，所以日常增量更新的提交
+          # 只有新增/变化的几十个文件，不再是全量 127MB；
+          # -A 会同时记录删除（全量重建时旧数据文件被删掉也要提交）。
+          git add -A data/ sitemap.xml sitemaps/ sitemap-index.xml
+
+          # 有改动才提交，没有改动直接退出（避免空提交）
+          if git diff --cached --quiet; then
+            echo "No data changes."
+            exit 0
+          fi
+          git commit -m "Automated update (Data & Index): $(date -u +'%Y-%m-%d %H:%M:%S')"
+          git push
