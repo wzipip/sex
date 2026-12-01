@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+# 搜索结果页（?q=）是无限组合的动态页，禁止抓取可避免抓取陷阱浪费抓取配额
+Disallow: /*?q=
+Sitemap: https://x.ftp1.biz/sitemap-index.xml
