@@ -405,8 +405,8 @@ function loadPage() {
         renderPagination(totalPages);
         updateUrl(false);
         updateIndexJSONLD(items);
-        /* 预取下一页分片，下次翻页直接命中缓存 */
-        if (page < totalPages) loadChunk(meta.slug, page + 1).catch(function () {});
+        /* 不再预取下一页分片：它会跟正在看的缩略图抢请求槽，
+           省下的只是一次 5KB 请求，翻页时现取也就多等一次往返。 */
     }).catch(function (e) {
         console.error('加载数据失败', e);
         showNote('数据加载失败，请检查网络后重试。', true, true);
