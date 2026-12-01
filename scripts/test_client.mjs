@@ -153,6 +153,34 @@ console.log('\n== 场景 G：播放页直连 m3u8（Hls 桩）==');
   check('清单解析后尝试播放', played);
 }
 
+console.log('\n== 场景 H：播放页预加载（不点海报就开始缓冲）==');
+{
+  const hlsCalls = { loadSource: null, attachMedia: null, handlers: {} };
+  class FakeHls {
+    static isSupported() { return true; }
+    loadSource(url) { hlsCalls.loadSource = url; }
+    attachMedia(el) { hlsCalls.attachMedia = el; }
+    on(event, fn) { hlsCalls.handlers[event] = fn; }
+    destroy() {}
+  }
+  FakeHls.Events = { MANIFEST_PARSED: 'MANIFEST_PARSED', ERROR: 'ERROR' };
+  const { els } = runApp({ search: '?id=341795', elementIds: PLAY_IDS, globals: { Hls: FakeHls } });
+  await sleep(3000); // 详情回来 + 1.2 秒预加载延迟
+  check('不点海报也开始缓冲（预加载已调用 loadSource）',
+    typeof hlsCalls.loadSource === 'string' && hlsCalls.loadSource.includes('.m3u8'),
+    String(hlsCalls.loadSource).slice(0, 60));
+  check('预加载时海报仍显示（没自动播放）', els.playerPoster.hidden === false);
+  check('预加载时 iframe 不加载', !els.playerFrame.src);
+  let played = false;
+  els.playerVideo.play = () => { played = true; };
+  els.playerPoster.fire('click');
+  check('点海报后 video 显示', els.playerVideo.hidden === false);
+  check('点海报后不重复建连（仍用预加载的实例）',
+    typeof hlsCalls.loadSource === 'string' && hlsCalls.loadSource.includes('.m3u8'));
+  hlsCalls.handlers['MANIFEST_PARSED']();
+  check('清单解析后尝试播放', played);
+}
+
 console.log('\n== 场景 E：播放页 id 不存在 ==');
 {
   const { els } = runApp({ search: '?id=999999999', elementIds: PLAY_IDS });

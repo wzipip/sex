@@ -83,7 +83,7 @@ console.log(`\n== 3. Service Worker 与搜索 Worker（静态） ==`);
 const swRes = await fetch(`${BASE}/sw.js`);
 check('GET /sw.js', swRes.ok);
 const swText = await swRes.text();
-check('sw.js 缓存名带版本 streamvault-v3', swText.includes("streamvault-v3"));
+check('sw.js 缓存名带版本 streamvault-v4', swText.includes("streamvault-v4"));
 check('sw.js 有 Cache First / Network First 策略', swText.includes('caches.match') && swText.includes("caches.match('index.html')"));
 const workerRes = await fetch(`${BASE}/assets/search-worker.js`);
 check('GET /assets/search-worker.js', workerRes.ok);
