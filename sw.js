@@ -7,7 +7,7 @@
  * - 跨域请求（缩略图、解析器）直接透传，不缓存。
  * 缓存名带版本号，发版时改名即自动清理旧缓存。
  */
-var CACHE_NAME = 'streamvault-v4';
+var CACHE_NAME = 'streamvault-v5';
 var CORE = ['/', 'index.html', 'assets/style.css', 'assets/app.js'];
 
 self.addEventListener('install', function (event) {

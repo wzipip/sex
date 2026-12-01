@@ -16,10 +16,14 @@
     <meta name="twitter:card" content="summary">
     <meta name="twitter:title" content="正在播放 - StreamVault">
     <meta name="twitter:description" content="StreamVault 在线播放页。">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; media-src https:; frame-src https://yutujx.com; script-src 'self'; style-src 'self'; connect-src 'self' https:; base-uri 'self'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; media-src https: blob:; frame-src https://yutujx.com; script-src 'self'; style-src 'self'; connect-src 'self' https:; base-uri 'self'">
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
-    <!-- 海报图走 wsrv.nl 代理，先建连；其余图床只做 DNS 预解析（代理失败回退原图时用） -->
+    <!-- 海报图走 wsrv.nl 代理，先建连；解析站和片源域名也先建连，点播放省一次往返；
+         其余图床只做 DNS 预解析（代理失败回退原图时用）。
+         注意：hls.min.js 不再常驻（413KB），只在手动点「试试直连播放」时由 app.js 按需加载 -->
     <link rel="preconnect" href="https://wsrv.nl">
+    <link rel="preconnect" href="https://yutujx.com">
+    <link rel="preconnect" href="https://lsbbf12.com">
     <link rel="preconnect" href="https://sbzytpimg7.com:3519">
     <link rel="preconnect" href="https://sbzytpimg5.com:3519">
     <link rel="dns-prefetch" href="https://sbzytpimg11.com">
@@ -29,7 +33,6 @@
     <link rel="dns-prefetch" href="https://sbzytpimg12.com">
     <link rel="dns-prefetch" href="https://lsbzytp.com:3519">
     <link rel="stylesheet" href="assets/style.css">
-    <script src="assets/hls.min.js" defer></script>
     <script src="assets/app.js" defer></script>
 </head>
 <body>
@@ -52,8 +55,8 @@
                 <nav class="nav-grid" id="navGrid" aria-label="分类导航"></nav>
             </div>
 
-            <!-- 播放器：默认只显示海报，点了才加载；优先直连 m3u8（hls.js / 原生 HLS），
-                 解析站只在直连失败时自动备用 -->
+            <!-- 播放器：默认只显示海报，点了才加载解析站（yutujx.com）播放；
+                 直连只在手动点「试试直连播放」时用（hls.js 按需加载） -->
             <div class="player-box" id="playerBox">
                 <video id="playerVideo" controls playsinline preload="metadata" hidden></video>
                 <iframe id="playerFrame" title="视频播放器" allowfullscreen
@@ -65,6 +68,13 @@
                     <span class="play-btn" aria-hidden="true">&#9654;</span>
                     <span class="poster-title" id="posterTitle"></span>
                 </button>
+            </div>
+
+            <!-- 解析卡住了点重新加载；想试无广告直连点「试试直连播放」 -->
+            <div class="player-tools">
+                <span class="player-tools-note">播不了？</span>
+                <button class="tool-btn" id="retryParserBtn" type="button">重新加载解析</button>
+                <button class="tool-btn" id="directPlayBtn" type="button">试试直连播放</button>
             </div>
 
             <div class="episodes-card" id="episodesSection" hidden>

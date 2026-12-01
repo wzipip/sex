@@ -28,8 +28,10 @@
     <link rel="dns-prefetch" href="https://sbzytpimg8.com:3519">
     <link rel="dns-prefetch" href="https://sbzytpimg12.com">
     <link rel="dns-prefetch" href="https://lsbzytp.com:3519">
-    <!-- 首屏就要用的最新发布第 1 页分片，提前加载 -->
-    <link rel="preload" as="fetch" crossorigin href="data/cat_latest_p1.json">
+    <!-- 首屏就要用的最新发布第 1 页分片，提前加载。
+         注意不加 crossorigin：fetch() 默认同源凭据模式，预加载带了 crossorigin
+         反而可能匹配不上、白白重复下载一次。 -->
+    <link rel="preload" as="fetch" href="data/cat_latest_p1.json">
     <link rel="stylesheet" href="assets/style.css">
     <script src="assets/app.js" defer></script>
 </head>
