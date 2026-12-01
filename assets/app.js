@@ -2,8 +2,9 @@
 /* StreamVault 前端（优化版，index.html / play.html 共用，defer 加载）。
  *
  * 相对 v1 的关键变化：
- * - 不再下载 39MB 的全量搜索索引：搜索按顺序逐片扫描
- *   data/search/s0..s9.json（每片约 1.7MB），匹配满 24 条先渲染，边扫边更新计数。
+ * - 不再下载 39MB 的全量搜索索引：搜索分片 data/search/s0..s9.json
+ *   （每片约 1.7MB）并行拉取，匹配满 24 条先渲染，边扫边更新计数；
+ *   首页空闲时预取全部分片，搜过一次后走缓存，第二次搜索基本零等待。
  * - 不再下载 5.8MB 的全量查找映射：播放页只取一个约 11KB 的 lookup 分桶。
  * - 搜索防抖 300ms、最少 2 字，过期查询用 token + AbortController 丢弃。
  * - 列表分片是瘦身数组 [id, title, pic, category, year]，带 LRU 缓存（上限 24）。
@@ -196,11 +197,28 @@ function scrollToTop() {
     window.scrollTo({ top: 0, behavior: behavior });
 }
 
-/* 图片加载失败统一换占位图（捕获阶段监听，error 事件不冒泡）。
-   不用内联事件处理：CSP script-src 'self' 会禁掉它们。 */
+var THUMB_PROXY = 'https://wsrv.nl/?url=';
+/* 缩略图走图片代理：原图约 180–250KB，代理裁到 320 宽、质量 60 后约 20KB，
+   首页 24 张图从约 5MB 降到约 0.5MB。代理拉不到时由下方 error 监听回退原图。 */
+function thumbUrl(pic) {
+    var url = safePic(pic);
+    if (!url) return '';
+    return THUMB_PROXY + encodeURIComponent(url) + '&w=320&q=60';
+}
+
+/* 图片加载失败统一处理（捕获阶段监听，error 事件不冒泡）。
+   不用内联事件处理：CSP script-src 'self' 会禁掉它们。
+   代理图失败先回退原图（个别图床端口代理拉不到），原图也失败再换占位图。 */
 document.addEventListener('error', function (e) {
     var t = e.target;
-    if (t && t.tagName === 'IMG' && t.src !== PLACEHOLDER) t.src = PLACEHOLDER;
+    if (!t || t.tagName !== 'IMG' || t.src === PLACEHOLDER) return;
+    if (t.dataset && t.dataset.orig) {
+        var orig = t.dataset.orig;
+        t.removeAttribute('data-orig');
+        t.src = orig;
+        return;
+    }
+    t.src = PLACEHOLDER;
 }, true);
 
 /* ---------------------------------------------------------------- 分类数据 */
@@ -299,7 +317,7 @@ function showNote(message, isError, retry) {
 function cardHTML(v) {
     var pic = safePic(v.pic);
     var img = pic
-        ? '<img src="' + escapeHtml(pic) + '" class="video-thumb" alt="' + escapeHtml(v.title) + '" loading="lazy" decoding="async">'
+        ? '<img src="' + escapeHtml(thumbUrl(pic)) + '" data-orig="' + escapeHtml(pic) + '" class="video-thumb" alt="' + escapeHtml(v.title) + '" loading="lazy" decoding="async">'
         : '<img src="' + PLACEHOLDER + '" class="video-thumb" alt="' + escapeHtml(v.title) + '" loading="lazy" decoding="async" data-vid="' + escapeHtml(v.id) + '">';
     return '<a href="play.html?id=' + encodeURIComponent(v.id) + '" class="video-card">' +
         '<div class="thumb-wrap">' + img + '<span class="badge-hd">HD</span></div>' +
@@ -408,6 +426,16 @@ function searchRowToVideo(row) {
     };
 }
 
+/* 按分片下标合并搜索结果，保证顺序与串行扫描一致（分片并行拉取后到达顺序不定） */
+function mergeSearchMatches() {
+    var merged = [];
+    for (var i = 0; i < SEARCH_SHARDS; i++) {
+        var m = state.search.shardMatches[i];
+        if (m) merged.push.apply(merged, m);
+    }
+    return merged;
+}
+
 /* 为当前页的 24 条搜索结果批量补图：
    按 lookup 分桶分组 -> 取分桶 -> 按分片文件名分组 -> 取分片 -> 得到 pic。
    全程走 fetchJSON 缓存，第二次搜索基本不再发请求。 */
@@ -436,7 +464,8 @@ function enrichSearchPics(items) {
                         var pic = safePic(picById.get(String(v.id)));
                         if (!pic) return;
                         document.querySelectorAll('img[data-vid="' + v.id + '"]').forEach(function (img) {
-                            img.src = pic;
+                            img.dataset.orig = pic;
+                            img.src = thumbUrl(pic);
                             img.removeAttribute('data-vid');
                         });
                     });
@@ -499,7 +528,8 @@ function runSearchViaWorker(query, token, worker) {
         var data = e.data || {};
         if (data.token !== token) return;
         if (data.type === 'progress') {
-            st.matches.push.apply(st.matches, data.matches);
+            st.shardMatches[data.shardIndex] = data.matches;
+            st.matches = mergeSearchMatches();
             st.shardsDone = data.shardsDone;
             setText($('totalBadge'), '已找到 ' + st.matches.length + ' 部（搜索中 ' +
                 st.shardsDone + '/' + SEARCH_SHARDS + '…）');
@@ -526,37 +556,44 @@ function runSearchViaWorker(query, token, worker) {
     worker.postMessage({ type: 'search', query: query, token: token });
 }
 
-/* 主线程路径：Worker 不可用时的回退，与原来逐片扫描的逻辑一致 */
+/* 主线程路径：Worker 不可用时的回退；10 个分片并行拉取，按下标合并结果 */
 function runSearchMainThread(query, token, signal) {
     var st = state.search;
-    var chain = Promise.resolve();
+    var finished = 0;
+    var jobs = [];
     for (var i = 0; i < SEARCH_SHARDS; i++) {
-        chain = chain.then((function (shardIndex) {
-            return function () {
+        jobs.push((function (shardIndex) {
+            return fetchJSON('data/search/s' + shardIndex + '.json', signal).then(function (shard) {
                 if (token !== state.search.token) return;
-                return fetchJSON('data/search/s' + shardIndex + '.json', signal).then(function (shard) {
-                    if (token !== state.search.token) return;
-                    var q = query.toLowerCase();
-                    for (var j = 0; j < shard.length; j++) {
-                        if (String(shard[j][1]).toLowerCase().indexOf(q) !== -1) st.matches.push(shard[j]);
-                    }
-                    st.shardsDone = shardIndex + 1;
-                    setText($('totalBadge'), '已找到 ' + st.matches.length + ' 部（搜索中 ' +
-                        st.shardsDone + '/' + SEARCH_SHARDS + '…）');
-                    if (!st.rendered && st.matches.length >= PAGE_SIZE) {
-                        st.rendered = true;
-                        renderSearchPage();
-                    } else if (st.rendered) {
-                        renderSearchPage();
-                    }
-                }).catch(function (e) {
-                    if (e && e.name === 'AbortError') throw e; /* 终止整条链 */
-                    console.warn('搜索分片 s' + shardIndex + ' 加载失败，已跳过', e);
-                });
-            };
+                var q = query.toLowerCase();
+                var matches = [];
+                for (var j = 0; j < shard.length; j++) {
+                    if (String(shard[j][1]).toLowerCase().indexOf(q) !== -1) matches.push(shard[j]);
+                }
+                st.shardMatches[shardIndex] = matches;
+                st.matches = mergeSearchMatches();
+                finished += 1;
+                st.shardsDone = finished;
+                setText($('totalBadge'), '已找到 ' + st.matches.length + ' 部（搜索中 ' +
+                    st.shardsDone + '/' + SEARCH_SHARDS + '…）');
+                if (!st.rendered && st.matches.length >= PAGE_SIZE) {
+                    st.rendered = true;
+                    renderSearchPage();
+                } else if (st.rendered) {
+                    renderSearchPage();
+                }
+            }).catch(function (e) {
+                if (e && e.name === 'AbortError') throw e;
+                if (token !== state.search.token) return;
+                st.shardMatches[shardIndex] = [];
+                st.matches = mergeSearchMatches();
+                finished += 1;
+                st.shardsDone = finished;
+                console.warn('搜索分片 s' + shardIndex + ' 加载失败，已跳过', e);
+            });
         })(i));
     }
-    chain.then(function () {
+    Promise.all(jobs).then(function () {
         if (token !== state.search.token) return;
         st.done = true;
         setText($('totalBadge'), '全站找到 ' + st.matches.length + ' 部相关影片');
@@ -576,7 +613,7 @@ function runSearch(query, startPage) {
     state.query = query;
     state.page = startPage || 1;
     state.currentCat = null;
-    state.search = { matches: [], done: false, shardsDone: 0, rendered: false, token: token };
+    state.search = { matches: [], shardMatches: {}, done: false, shardsDone: 0, rendered: false, token: token };
     markNavActive('');
     setText($('sectionTitle'), '🔍 全站搜索: "' + query + '"');
     updateIndexSEO({
@@ -690,6 +727,28 @@ function initIndex() {
         clearTimeout(searchTimer);
         loadFromURL();
     });
+
+    /* 空闲时预取全部搜索分片：用户真正搜索时直接命中缓存，不用再等下载。
+       省流量模式或 2G 网络下跳过；分片走 Service Worker 缓存，预取一次长期有效。
+       逐片错峰 600ms，避免一次性占满带宽拖慢正在看的缩略图。 */
+    var prefetchSearchShards = function () {
+        try {
+            var conn = navigator.connection;
+            if (conn && (conn.saveData || /^(slow-2g|2g)$/.test(conn.effectiveType || ''))) return;
+        } catch (e) { /* 取不到网络信息时照常预取 */ }
+        for (var i = 0; i < SEARCH_SHARDS; i++) {
+            (function (shardIndex) {
+                setTimeout(function () {
+                    fetchJSON('data/search/s' + shardIndex + '.json').catch(function () {});
+                }, 2000 + shardIndex * 600);
+            })(i);
+        }
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(function () { prefetchSearchShards(); }, { timeout: 5000 });
+    } else {
+        setTimeout(prefetchSearchShards, 2500);
+    }
 }
 
 /* ---------------------------------------------------------------- 播放页 */
@@ -787,7 +846,13 @@ function initPlayer() {
                 epGrid.appendChild(btn);
             });
             currentUrl = episodes[0][1] || '';
-            posterImg.src = safePic(pic) || PLACEHOLDER;
+            var posterPic = safePic(pic);
+            if (posterPic) {
+                posterImg.dataset.orig = posterPic;
+                posterImg.src = thumbUrl(posterPic);
+            } else {
+                posterImg.src = PLACEHOLDER;
+            }
             setText(posterTitle, title);
             posterEl.hidden = false;
             /* ?autoplay=1 才自动加载解析器，否则等用户点海报 */
