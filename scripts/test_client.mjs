@@ -41,7 +41,7 @@ function makeEl(id) {
   return el;
 }
 
-function runApp({ search, elementIds }) {
+function runApp({ search, elementIds, globals }) {
   const els = {};
   for (const id of elementIds) els[id] = makeEl(id);
   const docListeners = {};
@@ -66,6 +66,7 @@ function runApp({ search, elementIds }) {
       addEventListener() {},
     },
   };
+  if (globals) Object.assign(sandbox, globals);
   sandbox.window.window = sandbox.window;
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
@@ -75,7 +76,7 @@ function runApp({ search, elementIds }) {
 
 const INDEX_IDS = ['navGrid', 'searchInput', 'videoGrid', 'paginationBar', 'prevBtn',
   'nextBtn', 'sectionTitle', 'totalBadge', 'pageInfo'];
-const PLAY_IDS = ['navGrid', 'playerBox', 'playerFrame', 'playerPoster', 'posterImg',
+const PLAY_IDS = ['navGrid', 'playerBox', 'playerFrame', 'playerVideo', 'playerPoster', 'posterImg',
   'posterTitle', 'episodesSection', 'episodesGrid', 'videoTitle', 'videoMeta', 'videoDesc'];
 
 console.log('\n== 场景 A：首页加载 ==');
@@ -124,6 +125,32 @@ console.log('\n== 场景 D：播放页 autoplay=1 ==');
   const { els } = runApp({ search: '?id=341795&autoplay=1', elementIds: PLAY_IDS });
   await sleep(800);
   check('autoplay=1 时自动加载 iframe', els.playerFrame.src.startsWith('https://yutujx.com/?url='));
+}
+
+console.log('\n== 场景 G：播放页直连 m3u8（Hls 桩）==');
+{
+  const hlsCalls = { loadSource: null, attachMedia: null, handlers: {} };
+  class FakeHls {
+    static isSupported() { return true; }
+    loadSource(url) { hlsCalls.loadSource = url; }
+    attachMedia(el) { hlsCalls.attachMedia = el; }
+    on(event, fn) { hlsCalls.handlers[event] = fn; }
+    destroy() {}
+  }
+  FakeHls.Events = { MANIFEST_PARSED: 'MANIFEST_PARSED', ERROR: 'ERROR' };
+  const { els } = runApp({ search: '?id=341795', elementIds: PLAY_IDS, globals: { Hls: FakeHls } });
+  await sleep(800);
+  let played = false;
+  els.playerVideo.play = () => { played = true; };
+  els.playerPoster.fire('click');
+  check('点海报后走直连（loadSource 拿到 m3u8）',
+    typeof hlsCalls.loadSource === 'string' && hlsCalls.loadSource.includes('.m3u8'),
+    String(hlsCalls.loadSource).slice(0, 60));
+  check('直连时 video 显示', els.playerVideo.hidden === false);
+  check('直连时 iframe 不加载', !els.playerFrame.src);
+  check('直连时海报隐藏', els.playerPoster.hidden === true);
+  hlsCalls.handlers['MANIFEST_PARSED']();
+  check('清单解析后尝试播放', played);
 }
 
 console.log('\n== 场景 E：播放页 id 不存在 ==');
