@@ -18,7 +18,8 @@
     <meta name="twitter:description" content="StreamVault 精选影视中心：最新发布与分类影视聚合，高速加载。">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; media-src https:; frame-src https://yutujx.com; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'self'">
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
-    <!-- 提前建连到占比最高的两个图床（约 73% 的缩略图来自这两处）；其余图床只做 DNS 预解析 -->
+    <!-- 缩略图现在走 wsrv.nl 代理，必须先建连（之前漏了，首张图要多花一次 DNS+TLS）；其余图床只做 DNS 预解析（代理失败回退原图时用） -->
+    <link rel="preconnect" href="https://wsrv.nl">
     <link rel="preconnect" href="https://sbzytpimg7.com:3519">
     <link rel="preconnect" href="https://sbzytpimg5.com:3519">
     <link rel="dns-prefetch" href="https://sbzytpimg11.com">
