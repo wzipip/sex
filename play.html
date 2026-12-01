@@ -4,159 +4,33 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>正在播放 - StreamVault</title>
-    <style>
-        :root {
-            --bg-main: #0f1014;
-            --bg-card: #181a20;
-            --bg-nav: #14151a;
-            --accent: #ff3b5c;
-            --text-primary: #f5f5f7;
-            --text-muted: #8e929f;
-            --border-color: rgba(255, 255, 255, 0.08);
-        }
-        * { box-sizing: border-box; margin: 0; padding: 0; }
-        
-        /* 让整个页面采用 Flex 粘性底部布局 */
-        html, body { height: 100%; }
-        body { 
-            background-color: var(--bg-main); 
-            color: var(--text-primary); 
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; 
-        }
-        .page-wrapper {
-            min-height: 100%;
-            display: flex;
-            flex-direction: column;
-        }
-        .container { 
-            flex: 1; /* 撑开主体，把页脚顶到底部 */
-            max-width: 1100px; 
-            margin: 12px auto; 
-            padding: 0 10px; 
-            width: 100%;
-        }
-
-        /* 现代吸顶头部 */
-        .site-header {
-            position: sticky; top: 0; z-index: 100;
-            background: rgba(20, 21, 26, 0.88);
-            backdrop-filter: blur(12px);
-            -webkit-backdrop-filter: blur(12px);
-            border-bottom: 1px solid var(--border-color);
-            padding: 10px 16px;
-        }
-        .header-inner {
-            max-width: 1240px; margin: 0 auto;
-            display: flex; align-items: center; justify-content: space-between;
-        }
-        .brand {
-            display: flex; align-items: center; gap: 8px;
-            text-decoration: none; color: #fff; font-size: 18px; font-weight: 800; letter-spacing: 0.5px;
-        }
-        .brand-dot {
-            width: 9px; height: 9px; border-radius: 50%;
-            background: var(--accent); box-shadow: 0 0 8px var(--accent);
-        }
-        .back-home {
-            color: #d0d4de; text-decoration: none; font-size: 12px; font-weight: 600;
-            background: #22252e; padding: 5px 12px; border-radius: 6px;
-            border: 1px solid var(--border-color); transition: 0.15s;
-        }
-        .back-home:hover { background: var(--accent); color: #fff; border-color: var(--accent); }
-
-        /* 紧凑整齐的分类导航 */
-        .nav-panel {
-            background: var(--bg-nav); border: 1px solid var(--border-color);
-            border-radius: 8px; padding: 8px; margin-bottom: 14px;
-            box-shadow: 0 4px 16px rgba(0,0,0,0.2);
-        }
-        .nav-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
-            gap: 4px;
-            align-content: start;
-        }
-        .nav-item {
-            display: flex; align-items: center; justify-content: center;
-            background: #1e2028; color: #c8ccd6;
-            text-decoration: none; font-size: 11px; font-weight: 500;
-            padding: 6px 4px; border-radius: 4px;
-            border: 1px solid transparent;
-            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-            transition: all 0.15s ease;
-        }
-        .nav-item:hover {
-            background: #282b36; color: #fff; border-color: rgba(255,255,255,0.12);
-        }
-
-        /* 播放器容器 */
-        .player-box {
-            position: relative; width: 100%; padding-top: 56.25%;
-            background: #000; border-radius: 8px; overflow: hidden;
-            border: 1px solid var(--border-color); box-shadow: 0 6px 24px rgba(0,0,0,0.4);
-        }
-        .player-box iframe { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: none; }
-
-        /* 选集面板 */
-        .episodes-card {
-            margin-top: 14px; background: var(--bg-card); padding: 12px;
-            border-radius: 8px; border: 1px solid var(--border-color);
-        }
-        .card-label { font-size: 12px; font-weight: 700; color: #fff; margin-bottom: 8px; }
-        .episodes-grid { display: flex; flex-wrap: wrap; gap: 6px; max-height: 150px; overflow-y: auto; }
-        .ep-btn {
-            background: #22252e; color: #ccc; border: 1px solid var(--border-color);
-            padding: 5px 10px; font-size: 11px; border-radius: 4px; cursor: pointer; transition: 0.15s;
-        }
-        .ep-btn:hover, .ep-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
-
-        /* 影片详情卡片 */
-        .detail-card {
-            margin-top: 14px; margin-bottom: 24px; background: var(--bg-card);
-            padding: 14px; border-radius: 8px; border: 1px solid var(--border-color);
-        }
-        .detail-card h1 { font-size: 16px; color: #fff; margin-bottom: 6px; }
-        .meta-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-        .tag {
-            background: #22252e; color: var(--text-muted); font-size: 10px;
-            padding: 2px 6px; border-radius: 3px;
-        }
-        .desc-text { color: #b0b4c0; font-size: 12px; line-height: 1.5; }
-
-        /* 现代风格页脚 */
-        .site-footer {
-            background: var(--bg-nav);
-            border-top: 1px solid var(--border-color);
-            padding: 24px 16px;
-            margin-top: 40px;
-            text-align: center;
-            color: var(--text-muted);
-            font-size: 11px;
-        }
-        .footer-content {
-            max-width: 1240px;
-            margin: 0 auto;
-            display: flex;
-            flex-direction: column;
-            gap: 6px;
-            align-items: center;
-        }
-        .footer-links a {
-            color: var(--text-muted);
-            text-decoration: none;
-            transition: color 0.15s;
-        }
-        .footer-links a:hover {
-            color: var(--accent);
-        }
-
-        @media (min-width: 768px) {
-            .nav-grid { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; }
-            .nav-item { font-size: 12px; padding: 7px 6px; }
-        }
-    </style>
+    <meta name="description" content="StreamVault 在线播放页。">
+    <meta name="theme-color" content="#0f1014">
+    <meta name="color-scheme" content="dark">
+    <link rel="canonical" href="https://x.ftp1.biz/play.html">
+    <meta property="og:type" content="video.other">
+    <meta property="og:site_name" content="StreamVault">
+    <meta property="og:title" content="正在播放 - StreamVault">
+    <meta property="og:description" content="StreamVault 在线播放页。">
+    <meta property="og:url" content="https://x.ftp1.biz/play.html">
+    <meta name="twitter:card" content="summary">
+    <meta name="twitter:title" content="正在播放 - StreamVault">
+    <meta name="twitter:description" content="StreamVault 在线播放页。">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; media-src https:; frame-src https://yutujx.com; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'self'">
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <link rel="preconnect" href="https://sbzytpimg7.com:3519">
+    <link rel="preconnect" href="https://sbzytpimg5.com:3519">
+    <link rel="dns-prefetch" href="https://sbzytpimg11.com">
+    <link rel="dns-prefetch" href="https://sbzytpimg10.com:3519">
+    <link rel="dns-prefetch" href="https://sbzytpimg9.com:3519">
+    <link rel="dns-prefetch" href="https://sbzytpimg8.com:3519">
+    <link rel="dns-prefetch" href="https://sbzytpimg12.com">
+    <link rel="dns-prefetch" href="https://lsbzytp.com:3519">
+    <link rel="stylesheet" href="assets/style.css">
+    <script src="assets/app.js" defer></script>
 </head>
 <body>
+    <noscript><p class="noscript-note">本站需要启用 JavaScript 才能浏览。</p></noscript>
 
     <div class="page-wrapper">
         <header class="site-header">
@@ -169,17 +43,26 @@
             </div>
         </header>
 
-        <div class="container">
+        <div class="container container-narrow">
             <!-- 导航面板 -->
             <div class="nav-panel">
-                <nav class="nav-grid" id="navGrid"></nav>
+                <nav class="nav-grid" id="navGrid" aria-label="分类导航"></nav>
             </div>
 
-            <div class="player-box">
-                <iframe id="playerFrame" allowfullscreen></iframe>
+            <!-- 播放器：默认只显示海报，点了才加载解析页，播放页本身秒开 -->
+            <div class="player-box" id="playerBox">
+                <iframe id="playerFrame" title="视频播放器" allowfullscreen
+                    sandbox="allow-scripts allow-same-origin allow-forms allow-presentation"
+                    allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+                    referrerpolicy="no-referrer" hidden></iframe>
+                <button class="player-poster" id="playerPoster" type="button" aria-label="点击播放" hidden>
+                    <img id="posterImg" alt="">
+                    <span class="play-btn" aria-hidden="true">&#9654;</span>
+                    <span class="poster-title" id="posterTitle"></span>
+                </button>
             </div>
 
-            <div class="episodes-card" id="episodesSection" style="display: none;">
+            <div class="episodes-card" id="episodesSection" hidden>
                 <div class="card-label">播放选集</div>
                 <div class="episodes-grid" id="episodesGrid"></div>
             </div>
@@ -196,123 +79,12 @@
             <div class="footer-content">
                 <p>&copy; 2026 <strong>StreamVault</strong>. All rights reserved.</p>
                 <p class="footer-links">
-                    <span>高速影视聚合引擎</span> &bull; 
+                    <span>高速影视聚合引擎</span> &bull;
                     <a href="index.html">返回首页</a>
                 </p>
             </div>
         </footer>
     </div>
 
-    <script>
-        const urlParams = new URLSearchParams(window.location.search);
-        const videoId = urlParams.get('id');
-        const PLAYER_PREFIX = "https://yutujx.com/?url=";
-
-        async function initPlayer() {
-            try {
-                const res = await fetch('data/categories.json');
-                const catIndex = await res.json();
-                const validCats = catIndex.filter(c => 
-                    c.name !== '🔥 Latest Releases' && 
-                    c.name !== 'Uncategorized' && 
-                    Number(c.count) > 0
-                );
-
-                let html = `<a href="index.html" class="nav-item">🔥 最新发布</a>`;
-                html += validCats.map(c => 
-                    `<a href="index.html?cat=${encodeURIComponent(c.name)}" class="nav-item" title="${c.name}">${c.name}</a>`
-                ).join('');
-                document.getElementById('navGrid').innerHTML = html;
-            } catch (e) {
-                console.error("加载导航失败", e);
-            }
-
-            if (!videoId) {
-                document.getElementById('videoTitle').innerText = "错误：未指定影片 ID";
-                return;
-            }
-
-            let video = null;
-            try {
-                const lookupRes = await fetch('data/vod_lookup.json');
-                const vodLookup = await lookupRes.json();
-                const dataFile = vodLookup[videoId];
-
-                if (dataFile) {
-                    const chunkRes = await fetch(`data/${dataFile}`);
-                    const chunkData = await chunkRes.json();
-                    video = chunkData.find(v => String(v.id) === String(videoId));
-                }
-
-                if (!video) {
-                    const catRes = await fetch('data/categories.json');
-                    const catIndex = await catRes.json();
-                    for (let cat of catIndex) {
-                        let files = cat.files || (cat.file ? [cat.file] : []);
-                        for (let f of files) {
-                            try {
-                                const r = await fetch(`data/${f}`);
-                                const chunk = await r.json();
-                                video = chunk.find(v => String(v.id) === String(videoId));
-                                if (video) break;
-                            } catch (err) {}
-                        }
-                        if (video) break;
-                    }
-                }
-
-                if (!video) {
-                    document.getElementById('videoTitle').innerText = "未找到该影片详情，请确认数据已采集完整。";
-                    return;
-                }
-
-                document.getElementById('videoTitle').innerText = video.title;
-                document.title = `${video.title} - StreamVault`;
-                document.getElementById('videoMeta').innerHTML = `
-                    <span class="tag">分类：${video.category || '精选'}</span>
-                    <span class="tag">年份：${video.year || '2026'}</span>
-                    <span class="tag">地区：${video.area || '未知'}</span>
-                `;
-                document.getElementById('videoDesc').innerText = cleanHtmlTags(video.content);
-
-                const episodes = video.episodes || [];
-                if (episodes.length > 0) {
-                    const epSection = document.getElementById('episodesSection');
-                    const epGrid = document.getElementById('episodesGrid');
-                    epSection.style.display = 'block';
-
-                    epGrid.innerHTML = episodes.map((ep, idx) => `
-                        <button class="ep-btn ${idx === 0 ? 'active' : ''}" onclick="playEpisode('${ep.url}', this)">
-                            ${ep.name || `第 ${idx + 1} 集`}
-                        </button>
-                    `).join('');
-
-                    playEpisode(episodes[0].url);
-                } else {
-                    document.getElementById('playerFrame').srcdoc = '<div style="color:#888;display:flex;align-items:center;justify-content:center;height:100%;font-family:sans-serif;font-size:13px;">暂无有效播放源</div>';
-                }
-
-            } catch (e) {
-                console.error("加载播放页失败:", e);
-                document.getElementById('videoTitle').innerText = "加载影片数据时发生错误。";
-            }
-        }
-
-        function cleanHtmlTags(str) {
-            if (!str) return "暂无简介";
-            return str.replace(/<[^>]+>/g, '').trim() || "暂无简介";
-        }
-
-        function playEpisode(url, buttonElement) {
-            if (buttonElement) {
-                document.querySelectorAll('.ep-btn').forEach(btn => btn.classList.remove('active'));
-                buttonElement.classList.add('active');
-            }
-            document.getElementById('playerFrame').src = PLAYER_PREFIX + url;
-        }
-
-        initPlayer();
-    </script>
-    <script data-cfasync='false' src='//wwr.giriudog.com/?tag=368ba602'></script>
 </body>
 </html>
