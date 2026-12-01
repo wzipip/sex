@@ -83,7 +83,7 @@ console.log(`\n== 3. Service Worker 与搜索 Worker（静态） ==`);
 const swRes = await fetch(`${BASE}/sw.js`);
 check('GET /sw.js', swRes.ok);
 const swText = await swRes.text();
-check('sw.js 缓存名带版本 streamvault-v4', swText.includes("streamvault-v4"));
+check('sw.js 缓存名带版本 streamvault-v5', swText.includes("streamvault-v5"));
 check('sw.js 有 Cache First / Network First 策略', swText.includes('caches.match') && swText.includes("caches.match('index.html')"));
 const workerRes = await fetch(`${BASE}/assets/search-worker.js`);
 check('GET /assets/search-worker.js', workerRes.ok);
@@ -99,7 +99,7 @@ for (const needle of ['search_index.json', 'vod_lookup.json', 'giriudog', 'oncli
 console.log(`\n== 4. HTML 静态 SEO 标签 ==`);
 const indexHtml = readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 const playHtml = readFileSync(path.join(ROOT, 'play.html'), 'utf8');
-check('index.html 预加载首屏分片', indexHtml.includes('<link rel="preload" as="fetch" crossorigin href="data/cat_latest_p1.json">'));
+check('index.html 预加载首屏分片', indexHtml.includes('<link rel="preload" as="fetch" href="data/cat_latest_p1.json">'));
 check('index.html 有 canonical', indexHtml.includes('<link rel="canonical" href="https://x.ftp1.biz/">'));
 check('index.html 有 OG 标签', indexHtml.includes('og:title') && indexHtml.includes('og:url'));
 check('index.html 有 Twitter 卡片', indexHtml.includes('twitter:card'));

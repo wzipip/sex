@@ -77,7 +77,8 @@ function runApp({ search, elementIds, globals }) {
 const INDEX_IDS = ['navGrid', 'searchInput', 'videoGrid', 'paginationBar', 'prevBtn',
   'nextBtn', 'sectionTitle', 'totalBadge', 'pageInfo'];
 const PLAY_IDS = ['navGrid', 'playerBox', 'playerFrame', 'playerVideo', 'playerPoster', 'posterImg',
-  'posterTitle', 'episodesSection', 'episodesGrid', 'videoTitle', 'videoMeta', 'videoDesc'];
+  'posterTitle', 'episodesSection', 'episodesGrid', 'videoTitle', 'videoMeta', 'videoDesc',
+  'retryParserBtn', 'directPlayBtn'];
 
 console.log('\n== 场景 A：首页加载 ==');
 {
@@ -127,7 +128,7 @@ console.log('\n== 场景 D：播放页 autoplay=1 ==');
   check('autoplay=1 时自动加载 iframe', els.playerFrame.src.startsWith('https://yutujx.com/?url='));
 }
 
-console.log('\n== 场景 G：播放页直连 m3u8（Hls 桩）==');
+console.log('\n== 场景 G：播放默认走解析站，直连只在手动点按钮时用（Hls 桩）==');
 {
   const hlsCalls = { loadSource: null, attachMedia: null, handlers: {} };
   class FakeHls {
@@ -143,17 +144,25 @@ console.log('\n== 场景 G：播放页直连 m3u8（Hls 桩）==');
   let played = false;
   els.playerVideo.play = () => { played = true; };
   els.playerPoster.fire('click');
-  check('点海报后走直连（loadSource 拿到 m3u8）',
+  check('点海报后走解析站（iframe 加载）',
+    els.playerFrame.src.startsWith('https://yutujx.com/?url=https://'), els.playerFrame.src.slice(0, 60));
+  check('点海报后不走直连（loadSource 未调用）', hlsCalls.loadSource === null);
+  check('解析播放时 video 隐藏', els.playerVideo.hidden === true);
+  els.directPlayBtn.fire('click');
+  await sleep(100); // ensureHls 是异步 Promise
+  check('点「试试直连播放」后走直连（loadSource 拿到 m3u8）',
     typeof hlsCalls.loadSource === 'string' && hlsCalls.loadSource.includes('.m3u8'),
     String(hlsCalls.loadSource).slice(0, 60));
   check('直连时 video 显示', els.playerVideo.hidden === false);
-  check('直连时 iframe 不加载', !els.playerFrame.src);
-  check('直连时海报隐藏', els.playerPoster.hidden === true);
+  check('直连时 iframe 藏起', els.playerFrame.hidden === true);
   hlsCalls.handlers['MANIFEST_PARSED']();
   check('清单解析后尝试播放', played);
+  els.retryParserBtn.fire('click');
+  check('点「重新加载解析」后回到解析站', els.playerFrame.hidden === false);
+  check('回到解析站后 iframe 地址带时间戳强制刷新', els.playerFrame.src.includes('&t='));
 }
 
-console.log('\n== 场景 H：播放页预加载（不点海报就开始缓冲）==');
+console.log('\n== 场景 H：播放页不再预加载 m3u8（不点就不耗流量）==');
 {
   const hlsCalls = { loadSource: null, attachMedia: null, handlers: {} };
   class FakeHls {
@@ -165,20 +174,13 @@ console.log('\n== 场景 H：播放页预加载（不点海报就开始缓冲）
   }
   FakeHls.Events = { MANIFEST_PARSED: 'MANIFEST_PARSED', ERROR: 'ERROR' };
   const { els } = runApp({ search: '?id=341795', elementIds: PLAY_IDS, globals: { Hls: FakeHls } });
-  await sleep(3000); // 详情回来 + 1.2 秒预加载延迟
-  check('不点海报也开始缓冲（预加载已调用 loadSource）',
-    typeof hlsCalls.loadSource === 'string' && hlsCalls.loadSource.includes('.m3u8'),
-    String(hlsCalls.loadSource).slice(0, 60));
-  check('预加载时海报仍显示（没自动播放）', els.playerPoster.hidden === false);
-  check('预加载时 iframe 不加载', !els.playerFrame.src);
-  let played = false;
-  els.playerVideo.play = () => { played = true; };
+  await sleep(3000); // 旧版这里会触发 1.2 秒预加载；新版什么都不该做
+  check('不点海报不缓冲（loadSource 未调用）', hlsCalls.loadSource === null);
+  check('不点海报时海报仍显示', els.playerPoster.hidden === false);
+  check('不点海报时 iframe 不加载', !els.playerFrame.src);
   els.playerPoster.fire('click');
-  check('点海报后 video 显示', els.playerVideo.hidden === false);
-  check('点海报后不重复建连（仍用预加载的实例）',
-    typeof hlsCalls.loadSource === 'string' && hlsCalls.loadSource.includes('.m3u8'));
-  hlsCalls.handlers['MANIFEST_PARSED']();
-  check('清单解析后尝试播放', played);
+  check('点海报后走解析站', els.playerFrame.src.startsWith('https://yutujx.com/?url='));
+  check('点海报后仍不走直连', hlsCalls.loadSource === null);
 }
 
 console.log('\n== 场景 E：播放页 id 不存在 ==');
